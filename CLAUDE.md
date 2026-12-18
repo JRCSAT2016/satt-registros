@@ -10,6 +10,12 @@ en A5 para entregarla.
 - **URL de producción**: https://jrcsat2016.github.io/satt-registros/ (GitHub Pages, rama `main`, carpeta raíz).
 - **Datos**: `localStorage`, clave `parteTrabajo_v1`. Viven en el navegador del usuario.
   Nunca suben al servidor. Están atados al origen: **cambiar de dominio = perder el histórico**.
+  Safari borra el almacenamiento de una web tras 7 días de uso de Safari sin abrirla: por eso
+  existe la copia del histórico (ver abajo) y el aviso amarillo bajo los acumulados.
+- **Preproducción**: `prueba.html` es el mismo archivo que `index.html`. Si la ruta termina en
+  `/prueba.html`, usa la clave `parteTrabajo_prueba`: la primera vez **copia** el parte real para
+  probar con él y nunca escribe en `parteTrabajo_v1`. La cabecera dice «PRUEBA». Para publicar:
+  se prueba en `prueba.html` y, con el visto bueno, se copia el mismo archivo a `index.html`.
 - **Versión**: hay un marcador al final del panel Siri (`versión N · DD-MM-AA`).
   Súbelo en cada cambio publicado; es la única forma que tiene el usuario de saber
   si Safari le está sirviendo caché.
@@ -34,6 +40,7 @@ S = {
   mecanico: "Javier Rocamora",
   tema: "dark" | "light",
   frec: { "Nombre cliente": vecesUsado },          // sugerencias
+  ultimaCopia: "" | "2026-12-18T19:00:00.000Z",   // última copia del histórico
   dias: {
     "2026-12-03": { segs: [ {
       id, tipo, nombre, dir, rep,
@@ -51,6 +58,30 @@ Tipos: `taller`, `despl`, `visita`, `llamada`, `oficina`, `pausa`, `gasto`.
 - `esTrabajo(s)` → todo menos `gasto` y `pausa`. **Las pausas no suman horas.**
 - `gasto` no tiene horas, solo importe.
 - Los tramos se encadenan: el fin de uno es el inicio del siguiente.
+- **Orden**: `ordenar(a)` pone los tramos por hora de inicio y los gastos al final. Se llama en
+  `render()`, al exportar (CSV, texto) y al imprimir. Nunca desde un campo (ver la rueda de iOS).
+- **Fin antes que inicio**: `horasMal(s)` es cierto si al pasar la medianoche saldrían más de
+  12 h (`MAX_CRUCE`). Ese tramo no suma y muestra «revisar». Un cruce real (23:00 → 01:00) sí suma.
+- **Tramo abierto de un día anterior**: `abiertoAnterior()` lo encuentra. No se cierra solo:
+  se avisa en la tarjeta de hoy («Ir a ese día») y en la franja de Siri («Ojo: el … quedó abierto»).
+- **Borrar** pide confirmación.
+
+## Voz (`clasificarOrden` / `interpretarOrden`)
+
+Si la frase empieza por un verbo de entrada (`entrada`, `entro`, `voy`, `me voy`, `estoy`…) o de
+salida (`salida`, `salgo`, `termino`, `listo`…), solo cuenta lo que va justo detrás:
+«me voy a comer» es pausa, «me voy a casa» y «terminado por hoy» son fin de jornada, y todo lo
+demás es entrada o salida con ese nombre. Así «entrada a Bar Café Central», «entrada a Restaurante
+La Parada», «voy a casa de Antonio» o «entrada a recoger material» no se toman por pausa, fin o
+gasto. Sin verbo delante, se interpreta como en la versión 5 (las palabras clave en cualquier sitio).
+Las frases de prueba están en `pruebas/probar.py`.
+
+## Copia del histórico
+
+Calendario → «Guardar copia» descarga (o comparte, en iPhone) un JSON
+`{app:"satt-registros", formato:1, exportado, datos:S}`. «Recuperar copia» **suma** los tramos
+que falten, por `id`; nunca pisa ni borra lo que ya hay, y no cambia el nombre ni el tema.
+Bajo los acumulados sale un aviso amarillo si no hay copia o tiene 7 días o más.
 
 ## Parámetros de URL (los usan Siri y el widget)
 
@@ -106,13 +137,14 @@ llamar a `interpretarOrden` con las frases de voz.
 Para la impresión: `pg.pdf(format="A4", landscape=True, margin=0)` y revisar el PDF.
 
 Antes de publicar, comprueba siempre la sintaxis de los tres bloques `<script>`
-por separado con `node --check`.
+por separado con `node --check`, y pasa `python3 pruebas/probar.py` (voz, horas, orden, CSV,
+borrar, copia y `prueba.html`).
 
 ## Publicar
 
-```
-git add -A && git commit -m "..." && git push
-```
+1. Sube el archivo nuevo como `prueba.html` y que el usuario lo pruebe en
+   `…/satt-registros/prueba.html?r=1` (sus datos reales no se tocan).
+2. Con su visto bueno, el mismo archivo pasa a `index.html` por una PR que une él.
 
 Pages tarda alrededor de un minuto. Después hay que decirle al usuario que recargue
 con `?r=1` y que confirme el número de versión en el panel Siri.
@@ -121,5 +153,5 @@ con `?r=1` y que confirme el número de versión en el panel Siri.
 
 - Montar los atajos de Siri en el iPhone (las URLs las genera el propio panel Siri).
 - Kilómetros por desplazamiento.
-- Exportar / importar el histórico completo, como respaldo y por si cambia de dominio.
 - Valorar una tecla «Abrir parte» en el widget de tamaño mediano.
+- «Euros» suma a la vez gastos e importes de tramos; separarlos cuando se usen las bonificaciones.

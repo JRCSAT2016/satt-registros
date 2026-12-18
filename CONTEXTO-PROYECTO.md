@@ -33,9 +33,14 @@ privacidad: ahí solo vive el HTML, los partes nunca salen del teléfono.
 y abre el nuevo. «Salida» cierra y arranca el desplazamiento. «Fin de jornada» cierra
 y para. Las pausas se registran pero no suman horas.
 
-**Por voz.** Entiende frases completas: «entrada a piscinas municipales», «salida»,
+**Por voz.** Entiende frases completas: «entrada a Cliente Ejemplo», «salida»,
 «paro a almorzar», «me voy a comer», «gasto comida casa 8,5 euros», «fin de jornada».
-Distingue gasto de pausa por si lleva importe.
+Distingue gasto de pausa por si lleva importe. Desde la versión 6, si la frase empieza por
+«entrada», «voy», «salida»… solo cuenta lo que va justo detrás, para que un cliente llamado
+«Bar Café…» o «Casa de…» no se tome por almuerzo o fin de jornada.
+
+**Copia.** Calendario → «Guardar copia» y «Recuperar copia». Recuperar suma lo que falte y no
+pisa nada. Un aviso amarillo recuerda guardarla cada 7 días.
 
 **Editar.** Se toca cualquier tramo y se despliega: tipo, nombre, dirección, reparación,
 horas, precio por hora, importe, repetir y borrar. Marca los huecos sin registrar.
@@ -74,7 +79,9 @@ Ahora son tramos de tipo `pausa` que se imprimen a 0,00 H, con el total etiqueta
 ## Riesgos que conviene no olvidar
 
 - **Los datos viven solo en el Safari de ese iPhone.** Borrar datos de navegación los
-  elimina. No hay copia en ningún servidor. Conviene imprimir o copiar al final del día.
+  elimina, y Safari también los borra si pasan 7 días de uso de Safari sin abrir la app
+  (por ejemplo, en vacaciones). No hay copia en ningún servidor: guarda la copia del
+  histórico al menos una vez por semana.
 - **Están atados al dominio.** Un cambio de dirección deja atrás el histórico.
 - **Safari cachea.** Para forzar recarga sin perder nada se abre con `?r=1`.
 - **Los nombres de los parámetros de URL son contrato.** Hay atajos y un widget
@@ -85,8 +92,8 @@ Ahora son tramos de tipo `pausa` que se imprimen a 0,00 H, con el total etiqueta
 1. Montar los atajos de Siri en el iPhone. Las URLs las genera el propio panel Siri del
    app, incluido un generador por cliente y una lista de los habituales.
 2. Kilómetros por desplazamiento, para facturar trayectos.
-3. Exportar e importar el histórico completo, como respaldo.
-4. Valorar una tecla «Abrir parte» en el widget mediano, hoy solo está en el grande.
+3. Valorar una tecla «Abrir parte» en el widget mediano, hoy solo está en el grande.
+4. Separar gastos e importes en «Euros» cuando se usen las bonificaciones.
 
 ## Cómo le gusta trabajar
 

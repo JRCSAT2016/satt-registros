@@ -239,11 +239,16 @@ var TIPOS = {
   pausa:   {l:"Pausa",    c:"#A2703A", h:"Almuerzo / comida"},
   gasto:   {l:"Gasto",    c:"#FF7A45", h:"Dieta, peaje…"}
 };
-var KEY = "parteTrabajo_v1";
+var KEY_REAL = "parteTrabajo_v1";
+/* prueba.html es la preproducción: mismo código, sus propios datos.
+   Al abrirla la primera vez copia el parte real para probar con él; nunca escribe en el real. */
+var PRUEBA = /\/prueba\.html$/.test(location.pathname);
+var KEY = PRUEBA ? "parteTrabajo_prueba" : KEY_REAL;
 var DEF_NOMBRE = "Javier Rocamora";
+var MAX_CRUCE = 720;   // un tramo que «pasa la medianoche» y dura más de 12 h es un error de horas
 
 /* ============ ESTADO ============ */
-var S = { mecanico: DEF_NOMBRE, tema: "dark", dias: {}, frec: {} };
+var S = { mecanico: DEF_NOMBRE, tema: "dark", dias: {}, frec: {}, ultimaCopia: "" };
 var hoy = new Date();
 var fechaSel = iso(hoy);
 
@@ -253,11 +258,13 @@ function p2(n){ return (n<10?"0":"")+n; }
 function load(){
   try{
     var raw = localStorage.getItem(KEY);
+    if(!raw && PRUEBA) raw = localStorage.getItem(KEY_REAL);   // solo se lee: la prueba guarda en su clave
     if(raw){ var o = JSON.parse(raw); if(o && typeof o === "object"){
       S.mecanico = o.mecanico || DEF_NOMBRE;
       S.tema = o.tema || "dark";
       S.dias = o.dias || {};
       S.frec = o.frec || {};
+      S.ultimaCopia = o.ultimaCopia || "";
     }}
   }catch(e){}
 }
@@ -274,7 +281,29 @@ function segs(){ return dia(fechaSel).segs; }
 function ahora(){ var d=new Date(); return p2(d.getHours())+":"+p2(d.getMinutes()); }
 function m(t){ if(!t) return null; var a=String(t).split(":"); return (+a[0])*60 + (+a[1]||0); }
 function esTrabajo(s){ return s.tipo!=="gasto" && s.tipo!=="pausa"; }
-function dur(s){ if(!s.ini || !s.fin) return 0; var d = m(s.fin)-m(s.ini); if(d<0) d+=1440; return d; }
+/* Fin antes que inicio: si al pasar la medianoche saldrían más de 12 h, es un error de horas y no suma */
+function horasMal(s){ if(!s.ini || !s.fin) return false; var d = m(s.fin)-m(s.ini); return d<0 && d+1440>MAX_CRUCE; }
+function dur(s){ if(!s.ini || !s.fin || horasMal(s)) return 0; var d = m(s.fin)-m(s.ini); if(d<0) d+=1440; return d; }
+/* Orden del día: tramos por hora de inicio y los gastos al final. Solo desde render() o al exportar/imprimir,
+   nunca desde un campo (iOS cerraría la rueda de hora). */
+function ordenar(a){
+  var pos = {}; a.forEach(function(s,i){ pos[s.id] = i; });
+  a.sort(function(x,y){
+    var kx = x.ini ? m(x.ini) : 99999, ky = y.ini ? m(y.ini) : 99999;
+    return kx!==ky ? kx-ky : pos[x.id]-pos[y.id];
+  });
+  return a;
+}
+/* Último tramo que se quedó abierto en un día anterior a hoy (no se cierra solo: se avisa) */
+function abiertoAnterior(){
+  var hoyIso = iso(new Date());
+  var ks = Object.keys(S.dias).filter(function(k){ return k < hoyIso; }).sort().reverse();
+  for(var i=0;i<ks.length;i++){
+    var a = S.dias[ks[i]].segs;
+    for(var j=a.length-1;j>=0;j--){ if(a[j].tipo!=="gasto" && a[j].ini && !a[j].fin) return { fecha:ks[i], seg:a[j] }; }
+  }
+  return null;
+}
 function hm(min){ if(min<=0) return "0m"; var h=Math.floor(min/60), mm=min%60; return (h? h+"h ":"")+(mm? mm+"m":(h?"":"0m")); }
 function dec(min){ return (min/60).toFixed(2).replace(".",","); }
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
@@ -348,7 +377,7 @@ function render(){
   document.getElementById("fecha").value = fechaSel;
   document.getElementById("reloj").textContent = ahora();
 
-  var a = segs();
+  var a = ordenar(segs());
   var cerrados = a.filter(function(s){ return esTrabajo(s) && s.ini && s.fin; });
   var totalMin = cerrados.reduce(function(x,s){ return x+dur(s); },0);
   document.getElementById("hbarL").textContent = a.length ? (a.length+" tramos · "+hm(totalMin)) : "Parte del día";
@@ -359,13 +388,27 @@ function render(){
   pintarTotales(totalMin);
 }
 
+function avisoAnterior(){
+  if(fechaSel !== iso(new Date())) return "";
+  var aa = abiertoAnterior(); if(!aa) return "";
+  return '<div class="lidle" style="color:var(--amber);font-size:13.5px;margin-bottom:8px">'+
+    'El '+fechaES(aa.fecha)+' quedó abierto <b style="color:var(--amber)">'+esc(aa.seg.nombre||TIPOS[aa.seg.tipo].l)+'</b> desde las '+aa.seg.ini+
+    ' y no suma horas. <span data-goday="'+aa.fecha+'" style="text-decoration:underline;cursor:pointer">Ir a ese día</span></div>';
+}
+function enlazarAviso(el){
+  Array.prototype.forEach.call(el.querySelectorAll("[data-goday]"), function(b){
+    b.onclick = function(){ fechaSel = b.getAttribute("data-goday"); render(); window.scrollTo({top:0,behavior:"smooth"}); };
+  });
+}
 function pintarLive(){
   var el = document.getElementById("live");
   var ab = abierto();
+  var aviso = avisoAnterior();
   if(!ab){
     var ult = segs().filter(function(s){return s.fin;}).pop();
-    el.className = ""; el.style.setProperty("--accent","var(--line)");
-    el.innerHTML = '<div class="lidle">Parado. '+(ult ? 'Último cierre a las <b>'+ult.fin+'</b>.' : 'Pulsa un botón para empezar.')+'</div>';
+    el.className = ""; el.style.setProperty("--accent", aviso ? "var(--amber)" : "var(--line)");
+    el.innerHTML = aviso + '<div class="lidle">Parado. '+(ult ? 'Último cierre a las <b>'+ult.fin+'</b>.' : 'Pulsa un botón para empezar.')+'</div>';
+    enlazarAviso(el);
     return;
   }
   var T = TIPOS[ab.tipo];
@@ -379,7 +422,7 @@ function pintarLive(){
   }
   var min = m(ahora())-m(ab.ini); if(min<0) min+=1440;
   el.innerHTML =
-    '<div class="lbar"></div><div class="kitt"><i></i></div>'+
+    '<div class="lbar"></div><div class="kitt"><i></i></div>'+ aviso +
     '<div class="lhead"><div><div class="ltipo">'+T.l+'</div>'+
     '<div class="lsub">Desde las '+ab.ini+' · '+T.h+'</div></div>'+
     '<div class="lelapsed mono" id="elapsed"'+(min>840?' style="color:var(--amber)" title="Revisa la hora de inicio"':'')+'>'+hm(min)+'</div></div>'+
@@ -397,6 +440,7 @@ function pintarLive(){
   Array.prototype.forEach.call(el.querySelectorAll("[data-chip]"), function(b){
     b.onclick = function(){ ab.nombre = b.getAttribute("data-chip"); save(); render(); vibrar(); };
   });
+  enlazarAviso(el);
 }
 
 function pintarAcciones(){
@@ -439,7 +483,7 @@ function pintarLista(){
     var d = dur(s);
     var der = s.tipo==="gasto"
       ? '<div class="sgeur">'+(s.importe? (String(s.importe).replace(".",",")+" €") : "— €")+'</div>'
-      : '<div class="sgdur mono">'+(s.fin? hm(d) : "···")+'</div>'+(s.importe? '<div class="sgeur">'+String(s.importe).replace(".",",")+' €</div>':'');
+      : '<div class="sgdur mono"'+(horasMal(s)?' style="color:var(--stop)" title="El fin es anterior al inicio"':'')+'>'+(horasMal(s)? "revisar" : (s.fin? hm(d) : "···"))+'</div>'+(s.importe? '<div class="sgeur">'+String(s.importe).replace(".",",")+' €</div>':'');
     var hora = s.tipo==="gasto" ? '<div class="sgtime">gasto</div>'
       : '<div class="sgtime mono"><b>'+(s.ini||"--:--")+'</b><br>'+(s.fin||"····")+'</div>';
     out +=
@@ -480,7 +524,9 @@ function pintarLista(){
     }
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-del]"), function(b){
-    b.onclick = function(){ var id=b.getAttribute("data-del"); dia(fechaSel).segs = segs().filter(function(x){return x.id!==id;}); save(); render(); };
+    b.onclick = function(){
+      if(!window.confirm("¿Borrar este tramo? No se puede deshacer.")) return;
+      var id=b.getAttribute("data-del"); dia(fechaSel).segs = segs().filter(function(x){return x.id!==id;}); save(); render(); };
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-dup]"), function(b){
     b.onclick = function(){ var s=byId(b.getAttribute("data-dup")); var c=JSON.parse(JSON.stringify(s)); c.id=uid(); c.ini=s.fin||ahora(); c.fin=null; segs().push(c); save(); render(); };
@@ -539,7 +585,8 @@ function refrescarFila(id){
     nm.innerHTML = (esc(s.nombre)||"sin describir")+(s.dir? ' · <span style="color:var(--mut);font-weight:400">'+esc(s.dir)+'</span>':""); }
   var tm = el.querySelector(".sgtime");
   if(tm && s.tipo!=="gasto") tm.innerHTML = '<b>'+(s.ini||"--:--")+'</b><br>'+(s.fin||"····");
-  var du = el.querySelector(".sgdur"); if(du) du.textContent = s.fin? hm(dur(s)) : "···";
+  var du = el.querySelector(".sgdur");
+  if(du){ du.textContent = horasMal(s)? "revisar" : (s.fin? hm(dur(s)) : "···"); du.style.color = horasMal(s)? "var(--stop)" : ""; }
   var eu = el.querySelector(".sgeur");
   if(eu) eu.textContent = s.importe? String(s.importe).replace(".",",")+" €" : (s.tipo==="gasto"? "— €":"");
   pintarTotales();
@@ -582,7 +629,7 @@ function esc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,
 /* ============ EXPORTAR ============ */
 function fechaES(f){ var a=f.split("-"); return a[2]+"-"+a[1]+"-"+a[0].slice(2); }
 function textoPlano(){
-  var a = segs(), t = totales();
+  var a = ordenar(segs()), t = totales();
   var L = ["PARTE DE TRABAJO","Mecánico: "+S.mecanico,"Fecha: "+fechaES(fechaSel),""];
   a.forEach(function(s){
     if(s.tipo==="gasto"){ L.push("GASTO · "+(s.nombre||"sin concepto")+" · "+(s.importe||0)+" €"); return; }
@@ -610,11 +657,12 @@ function fallbackCopy(txt){
   try{ document.execCommand("copy"); toast("Parte copiado"); }catch(e){ toast("Copia manual"); }
   document.body.removeChild(ta);
 }
+function coma(x){ return String(x==null?"":x).replace(".",","); }
 function csv(){
-  var a=segs(), rows=[["Fecha","Mecanico","Tipo","Nombre","Direccion","Reparacion","Inicio","Fin","Horas","Horas_dec","Precio_h","Importe"]];
+  var a=ordenar(segs()), rows=[["Fecha","Mecanico","Tipo","Nombre","Direccion","Reparacion","Inicio","Fin","Horas","Horas_dec","Precio_h","Importe"]];
   a.forEach(function(s){
     rows.push([fechaSel,S.mecanico,TIPOS[s.tipo].l,s.nombre||"",s.dir||"",s.rep||"",s.ini||"",s.fin||"",
-      s.tipo==="gasto"?"":hm(dur(s)), s.tipo==="gasto"?"":dec(dur(s)), s.precio||"", s.importe||""]);
+      s.tipo==="gasto"?"":hm(dur(s)), s.tipo==="gasto"?"":dec(dur(s)), coma(s.precio), coma(s.importe)]);
   });
   var txt = rows.map(function(r){ return r.map(function(c){ return '"'+String(c).replace(/"/g,'""')+'"'; }).join(";"); }).join("\r\n");
   var blob = new Blob(["\ufeff"+txt],{type:"text/csv;charset=utf-8;"});
@@ -686,6 +734,10 @@ function toast(msg){ var e=document.getElementById("toast"); e.textContent=msg; 
 /* ============ INIT ============ */
 load();
 if(!S.mecanico) S.mecanico = DEF_NOMBRE;
+if(PRUEBA){
+  document.querySelector(".brand").innerHTML = 'SATT <span>· Registros</span> <b style="color:var(--amber);letter-spacing:2px">· PRUEBA</b>';
+  document.title = "SATT registros · PRUEBA";
+}
 render();
 
 document.getElementById("mecanico").oninput = function(){ S.mecanico = this.value; save(); };
@@ -755,17 +807,44 @@ function sacarImporte(t){
   return mm ? parseFloat(mm[1].replace(",",".")) : null;
 }
 
+/* Qué orden es. Si la frase empieza por un verbo de entrada o de salida, solo cuenta lo que va
+   justo detrás: así un cliente llamado «Bar Café…», «Restaurante La Parada» o «Casa de…» no se toma
+   por almuerzo, gasto o fin de jornada. Sin verbo delante, se interpreta como hasta la versión 5. */
+var FIN_INICIO = /^(fin\s+de\s+(la\s+)?jornada|fin\s+del?\s+dia|acabo\s+por\s+hoy|termino\s+por\s+hoy)\b/;
+var VERB_ENTRA = /^(entrada|entro|entrar|inicio|iniciar|empiezo|empezar|comienzo|comenzar|arranco|voy|estoy|me\s+voy)\b\s*/;
+var VERB_SALE  = new RegExp(VERB_SAL.source + "\\s*");
+var PREP = /^(a|al|en|el|la|los|las|de|del|para|hacia|con|por)\s+/;
+var RESTO_PAUSA = /^(almorzar|almorzando|desayunar|desayunando|comer|comiendo|cenar|cenando|merendar|merendando|descansar|descansando|hacer\s+(un\s+)?descanso|tomar\s+(un\s+|el\s+)?(cafe|bocadillo|algo))\b|^(almuerzo|desayuno|comida|cena|merienda|bocadillo|descanso|cafe|pausa)$|\b(a|para)\s+(almorzar|desayunar|comer|cenar|merendar|descansar)\b/;
+function restoTras(t, verbo){ var r = t.replace(verbo,""); r = r.replace(PREP,""); r = r.replace(PREP,""); return r.trim(); }
+function clasificar(t){
+  if(FIN_INICIO.test(t)) return "fin";
+  var tipoVerbo = VERB_ENTRA.test(t) ? "entrada" : (VERB_SAL.test(t) ? "salida" : null);
+  if(tipoVerbo){
+    var r = restoTras(t, tipoVerbo==="entrada" ? VERB_ENTRA : VERB_SALE);
+    if(RESTO_PAUSA.test(r)) return "pausa";
+    if(r === "casa" || /^hoy\b/.test(r)) return "fin";
+    return tipoVerbo;
+  }
+  var esPausa = VERB_PAUSA.test(t);
+  if(GASTO_FIJO.test(t) || (esPausa && /\d/.test(t))) return "gasto";
+  if(esPausa) return "pausa";
+  if(VERB_FIN.test(t)) return "fin";
+  if(VERB_SAL.test(t)) return "salida";
+  return "entrada";
+}
+window.clasificarOrden = function(texto){
+  return clasificar(quitarAcentos(String(texto||"").trim().toLowerCase()).replace(/[.,;!¡?¿"]/g," ").replace(/\s+/g," ").trim());
+};
+
 /* Devuelve {ok, msg} */
 window.interpretarOrden = function(texto){
   var orig = String(texto||"").trim();
   if(!orig) return {ok:false,msg:"No he entendido nada"};
   var t = quitarAcentos(orig.toLowerCase()).replace(/[.,;!¡?¿"]/g," ").replace(/\s+/g," ").trim();
-
-  var esPausa = VERB_PAUSA.test(t);
-  var esGasto = GASTO_FIJO.test(t) || (esPausa && /\d/.test(t));
+  var accion = clasificar(t);
 
   /* GASTO */
-  if(esGasto){
+  if(accion==="gasto"){
     var imp = sacarImporte(quitarAcentos(orig.toLowerCase()));
     var conc = limpiarNombre(orig.replace(/\d+(?:[.,]\d{1,2})?\s*(euros?|eur|€)?/ig,"").trim());
     if(/^gasto/i.test(conc)) conc = conc.replace(/^gasto\s*(de|por)?\s*/i,"");
@@ -776,9 +855,9 @@ window.interpretarOrden = function(texto){
   }
 
   /* PAUSA → almuerzo / comida, no computa */
-  if(esPausa){
-    var et = /almuerzo|almorzar|almorzando|desayuno|desayunar|bocadillo|cafe/.test(t) ? "Almuerzo"
-           : (/comida|comer|comiendo|cena|cenar/.test(t) ? "Comida" : "Descanso");
+  if(accion==="pausa"){
+    var et = /almuerzo|almorzar|almorzando|desayuno|desayunar|desayunando|bocadillo|cafe/.test(t) ? "Almuerzo"
+           : (/comida|comer|comiendo|cena|cenar|cenando/.test(t) ? "Comida" : "Descanso");
     var ap = abierto(), hp = ahora(), cp = "";
     if(ap){ ap.fin = hp;
       if((ap.nombre||"").trim().length>1) S.frec[ap.nombre]=(S.frec[ap.nombre]||0)+1;
@@ -789,7 +868,7 @@ window.interpretarOrden = function(texto){
   }
 
   /* FIN DE JORNADA → cierra y no abre nada */
-  if(VERB_FIN.test(t)){
+  if(accion==="fin"){
     var af = abierto();
     if(!af) return {ok:false,msg:"No había nada en marcha"};
     af.fin = ahora();
@@ -799,7 +878,7 @@ window.interpretarOrden = function(texto){
   }
 
   /* SALIDA → cierra el tramo y arranca el desplazamiento */
-  if(VERB_SAL.test(t)){
+  if(accion==="salida"){
     var ab = abierto(), hh = ahora(), cerr = "";
     if(ab){
       ab.fin = hh;
@@ -827,6 +906,13 @@ window.interpretarOrden = function(texto){
   save();
   return {ok:true, msg:(prev? "Cerrado "+(prev.nombre||TIPOS[prev.tipo].l)+" · ":"")+"Abierto "+TIPOS[tipo].l+(nombre?" — "+nombre:"")+" a las "+h};
 };
+
+/* Aviso en la franja verde si un día anterior quedó un tramo abierto */
+function conAviso(r){
+  var aa = abiertoAnterior();
+  if(aa && fechaSel === iso(new Date())) r.msg += " · Ojo: el "+fechaES(aa.fecha)+" quedó abierto «"+(aa.seg.nombre||TIPOS[aa.seg.tipo].l)+"»";
+  return r;
+}
 
 /* --- 2. Banner de confirmación --- */
 function banner(msg, ok){
@@ -886,6 +972,7 @@ function procesarURL(){
   if(hecho){
     try{ history.replaceState({}, "", location.pathname); }catch(e){}
     render();
+    conAviso(hecho);
     banner(hecho.msg, hecho.ok);
   }
 }
@@ -900,7 +987,7 @@ function copiarTxt(txt, aviso){
 function modalSiri(){
   var B = urlBase();
   var recetas = [
-    {n:"Entrada (dictas el cliente)", u:B+"?v=TEXTO",       f:"«Oye Siri, entrada» → dictas: a Bolera Calpe"},
+    {n:"Entrada (dictas el cliente)", u:B+"?v=TEXTO",       f:"«Oye Siri, entrada» → dictas: a Cliente Ejemplo"},
     {n:"Salida",                      u:B+"?a=sal",         f:"«Oye Siri, salida» → cierra y arranca la ruta"},
     {n:"Fin de jornada",              u:B+"?a=out",         f:"«Oye Siri, fin de jornada» → cierra y para"},
     {n:"Entrada taller",              u:B+"?a=in&t=taller", f:"«Oye Siri, entrada taller»"},
@@ -910,7 +997,7 @@ function modalSiri(){
   var h = '<h3>Siri y atajos de iPhone</h3>'+
   '<div class="f"><label>Apuntar ahora por voz o escrito</label>'+
     '<div style="display:flex;gap:7px">'+
-      '<input id="ordenTxt" placeholder="entrada a piscinas municipales" autocomplete="off">'+
+      '<input id="ordenTxt" placeholder="entrada a Cliente Ejemplo" autocomplete="off">'+
       '<button class="mic" style="width:46px" id="ordenMic">🎙</button>'+
     '</div></div>'+
   '<div class="ebtns" style="margin-bottom:18px"><button id="ordenGo" style="background:var(--ok);border-color:var(--ok);color:#06220f">Apuntar</button></div>'+
@@ -936,7 +1023,7 @@ function modalSiri(){
     '<div style="font-weight:800;font-size:14px;margin-bottom:3px">Atajo para un cliente concreto</div>'+
     '<div style="font-size:12px;color:var(--mut);margin-bottom:10px">Sin dictado: Siri no se puede equivocar con el nombre.</div>'+
     '<div class="grid2">'+
-      '<div class="f"><label>Cliente</label><input id="genN" placeholder="Bolera Calpe" autocomplete="off"></div>'+
+      '<div class="f"><label>Cliente</label><input id="genN" placeholder="Cliente Ejemplo" autocomplete="off"></div>'+
       '<div class="f"><label>Tipo</label><select id="genT">'+
         Object.keys(TIPOS).filter(function(k){return k!=="gasto";}).map(function(k){
           return '<option value="'+k+'"'+(k==="visita"?" selected":"")+'>'+TIPOS[k].l+'</option>'; }).join("")+
@@ -957,8 +1044,9 @@ function modalSiri(){
     '<b style=\'color:var(--tx)\'>Cómo encadena:</b> «entrada a X» abre el tramo · «salida» lo cierra y arranca el desplazamiento solo · la siguiente «entrada a Y» cierra la ruta y abre la visita · «fin de jornada» cierra del todo.<br><br>'+'<b style=\'color:var(--tx)\'>Pausas:</b> «almuerzo», «comida», «paro a desayunar» abren una pausa que NO suma horas. La siguiente «entrada a…» o «salida» la cierra sola.<br><br>'+'Tipos válidos en <code>t=</code>: taller, despl, visita, llamada, oficina, pausa.<br>'+
     'Gasto: <code>?a=gasto&amp;n=Comida casa&amp;e=8.5</code><br>'+
     'Hora concreta: añade <code>&amp;h=10:51</code>.<br><br>'+
+    (PRUEBA? '<b style="color:var(--amber)">Estás en la página de prueba: no copies estas URL a tus atajos.</b><br><br>' : '')+
     '<b>Importante:</b> abre siempre esta página en <b>Safari</b> (el mismo sitio donde la abre Siri). Si la añades a la pantalla de inicio como app, iOS guarda los datos aparte y no verás lo que apunte Siri.</div>'+
-    '<div style="text-align:center;font-size:11px;color:var(--mut2);margin-top:16px">SATT registros · versión 5 · 18-12-26</div>'+
+    '<div style="text-align:center;font-size:11px;color:var(--mut2);margin-top:16px">SATT registros · versión 6 · 18-12-26</div>'+
     '<div class="ebtns" style="margin-top:10px"><button id="cerrarModal">Cerrar</button></div>';
 
   abrirModal(h);
@@ -979,7 +1067,7 @@ function modalSiri(){
   });
   var inp = document.getElementById("ordenTxt");
   function go(){
-    var r = window.interpretarOrden(inp.value);
+    var r = conAviso(window.interpretarOrden(inp.value));
     cerrarModal(); render(); banner(r.msg, r.ok);
   }
   document.getElementById("ordenGo").onclick = go;
@@ -1034,8 +1122,11 @@ function pintarResumen(){
     '<div class="rc" data-cal="1"><div class="v mono">'+hdec(hoyM)+'</div><div class="k">Día</div></div>'+
     '<div class="rc" data-cal="1"><div class="v mono">'+hdec(sem.min)+'</div><div class="k">Semana</div></div>'+
     '<div class="rc" data-cal="1"><div class="v mono">'+hdec(mes.min)+'</div><div class="k">Mes</div></div>'+
-    '<div class="rc" data-cal="1"><div class="v mono">'+hdec(ano.min)+'</div><div class="k">Año</div></div>';
+    '<div class="rc" data-cal="1"><div class="v mono">'+hdec(ano.min)+'</div><div class="k">Año</div></div>'+
+    (hayQueCopiar()? '<div style="grid-column:1/-1;text-align:center;font-size:12px;color:var(--amber);padding:4px 0">'+textoCopia()+
+      ' · <span data-copia="guardar" style="text-decoration:underline;cursor:pointer">Guardar copia ahora</span></div>' : '');
   Array.prototype.forEach.call(box.querySelectorAll("[data-cal]"),function(b){ b.onclick=function(){ calMes=fechaSel.slice(0,7); modalCal(); }; });
+  enlazarCopia(box);
 }
 var _render = render;
 window.render = function(){ _render(); pintarResumen(); };
@@ -1069,12 +1160,15 @@ function modalCal(){
     '</div>'+
     (mes.eur? '<div style="text-align:center;font-size:12px;color:var(--mut);margin-top:9px">Importes del mes: <b style="color:var(--gasto)">'+mes.eur.toFixed(2).replace(".",",")+' €</b> · del año: <b style="color:var(--gasto)">'+ano.eur.toFixed(2).replace(".",",")+' €</b></div>':'')+
     '<div class="ebtns" style="margin-top:16px"><button data-pr="sem">Imprimir semana</button><button data-pr="mes">Imprimir mes</button></div>'+
+    '<div class="ebtns" style="margin-top:8px"><button data-copia="guardar">Guardar copia</button><button data-copia="recuperar">Recuperar copia</button></div>'+
+    '<div style="text-align:center;font-size:12px;color:var(--mut);margin-top:6px">'+textoCopia()+'</div>'+
     '<div class="ebtns" style="margin-top:8px"><button id="cerrarModal">Cerrar</button></div>';
   abrirModal(h);
   Array.prototype.forEach.call(document.querySelectorAll("[data-nav]"),function(b){ b.onclick=function(){ mesNav(+b.getAttribute("data-nav")); }; });
   Array.prototype.forEach.call(document.querySelectorAll("[data-d]"),function(b){
     b.onclick=function(){ fechaSel=b.getAttribute("data-d"); cerrarModal(); render();
       window.scrollTo({top:0,behavior:"smooth"}); }; });
+  enlazarCopia(document.getElementById("sheet"));
   Array.prototype.forEach.call(document.querySelectorAll("[data-pr]"),function(b){
     b.onclick=function(){ var q=b.getAttribute("data-pr"), lista=[];
       if(q==="sem"){ var l=lunesDe(fechaSel);
@@ -1087,7 +1181,7 @@ function modalCal(){
 
 /* ---- impresión A5 ---- */
 function a5HTML(f){
-  var d = S.dias[f] || {segs:[]}, a = d.segs;
+  var d = S.dias[f] || {segs:[]}, a = ordenar(d.segs);
   var FILAS = Math.max(12, a.length+1);
   if(FILAS>18) FILAS=a.length+1;
   var usable = 168;                       // mm disponibles para la tabla
@@ -1155,15 +1249,92 @@ window.guardarCSV = function(nombre, texto){
   }catch(e){ toast("No se pudo descargar"); }
 };
 
+/* ---- copia del histórico: guardar y recuperar ----
+   Recuperar SUMA lo que falte (por id de tramo); nunca pisa ni borra lo que ya hay. */
+function diasConDatos(){ return Object.keys(S.dias).filter(function(k){ return S.dias[k].segs && S.dias[k].segs.length; }).length; }
+function diasDesdeCopia(){ if(!S.ultimaCopia) return null; var t=new Date(S.ultimaCopia).getTime(); return isNaN(t)? null : Math.floor((Date.now()-t)/86400000); }
+function hayQueCopiar(){ if(!diasConDatos()) return false; var d=diasDesdeCopia(); return d===null || d>=7; }
+function textoCopia(){ var d=diasDesdeCopia();
+  return d===null ? "Sin copia del histórico" : (d===0 ? "Última copia: hoy" : "Última copia: hace "+d+(d===1?" día":" días")); }
+function guardarCopia(){
+  var cuerpo = JSON.stringify({ app:"satt-registros", formato:1, exportado:new Date().toISOString(), datos:S }, null, 1);
+  var nombre = "satt-registros-copia-"+iso(new Date())+(PRUEBA?"-PRUEBA":"")+".json";
+  function hecho(){ S.ultimaCopia = new Date().toISOString(); save(); render(); toast("Copia guardada"); }
+  try{
+    var file = (typeof File==="function") ? new File([cuerpo], nombre, {type:"application/json"}) : null;
+    if(file && navigator.canShare && navigator.canShare({files:[file]})){
+      navigator.share({files:[file], title:"Copia de SATT registros"}).then(hecho, function(){ toast("Copia cancelada"); });
+      return;
+    }
+  }catch(e){}
+  if(DL && DL.save){ DL.save({filename:nombre, data:cuerpo}).then(hecho, function(){ toast("Copia cancelada"); }); return; }
+  try{
+    var blob=new Blob([cuerpo],{type:"application/json"}), u=URL.createObjectURL(blob), a=document.createElement("a");
+    a.href=u; a.download=nombre; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function(){URL.revokeObjectURL(u);},800); hecho();
+  }catch(e){ toast("No se pudo guardar la copia"); }
+}
+function okHora(h){ return (typeof h==="string" && /^\d{1,2}:\d{2}$/.test(h)) ? h : null; }
+window.fusionarCopia = function(texto){
+  var o; try{ o = JSON.parse(texto); }catch(e){ return {ok:false,msg:"Ese archivo no es una copia válida"}; }
+  var d = o && o.datos && o.datos.dias;
+  if(!o || o.app!=="satt-registros" || !d || typeof d!=="object") return {ok:false,msg:"Ese archivo no es una copia de SATT registros"};
+  var nuevos=0, ya=0, malos=0;
+  Object.keys(d).forEach(function(k){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(k) || !d[k] || !Array.isArray(d[k].segs)) return;
+    var dst = dia(k).segs, ids = {};
+    dst.forEach(function(s){ ids[s.id]=1; });
+    d[k].segs.forEach(function(s){
+      if(!s || typeof s.id!=="string" || !TIPOS[s.tipo]){ malos++; return; }
+      if(ids[s.id]){ ya++; return; }
+      dst.push({ id:s.id, tipo:s.tipo, nombre:String(s.nombre||""), dir:String(s.dir||""), rep:String(s.rep||""),
+        ini:okHora(s.ini), fin:okHora(s.fin), precio:String(s.precio||""), importe:String(s.importe||"") });
+      ids[s.id]=1; nuevos++;
+    });
+    ordenar(dst);
+  });
+  var fr = (o.datos.frec && typeof o.datos.frec==="object") ? o.datos.frec : {};
+  Object.keys(fr).forEach(function(n){ var v=+fr[n]||0; if(v>(S.frec[n]||0)) S.frec[n]=v; });
+  return {ok:true, nuevos:nuevos, ya:ya, malos:malos,
+    msg: nuevos+" tramos recuperados · "+ya+" ya estaban"+(malos? " · "+malos+" no válidos":"")};
+};
+function recuperarCopia(){
+  var inp = document.createElement("input");
+  inp.type = "file"; inp.accept = ".json,application/json"; inp.style.display = "none";
+  document.body.appendChild(inp);
+  inp.onchange = function(){
+    var f = inp.files && inp.files[0];
+    if(inp.parentNode) inp.parentNode.removeChild(inp);
+    if(!f) return;
+    var rd = new FileReader();
+    rd.onload = function(){
+      var r = window.fusionarCopia(String(rd.result));
+      if(r.ok){ save(); render(); }
+      abrirModal('<h3>'+(r.ok? "Copia recuperada" : "No se ha recuperado nada")+'</h3>'+
+        '<div style="font-size:14px;color:var(--mut);margin-bottom:14px">'+esc(r.msg)+'</div>'+
+        '<div class="ebtns"><button id="cerrarModal">Cerrar</button></div>');
+    };
+    rd.onerror = function(){ toast("No se pudo leer el archivo"); };
+    rd.readAsText(f);
+  };
+  inp.click();
+}
+function enlazarCopia(el){
+  if(!el) return;
+  Array.prototype.forEach.call(el.querySelectorAll("[data-copia]"), function(b){
+    b.onclick = function(){ if(b.getAttribute("data-copia")==="guardar") guardarCopia(); else recuperarCopia(); };
+  });
+}
+
 /* ---- recablear botones ---- */
 var bH=document.getElementById("btnHist");
 bH.textContent="Calendario";
 bH.onclick=function(){ calMes=fechaSel.slice(0,7); modalCal(); };
 document.getElementById("btnPDF").onclick=function(){ imprimirDias([fechaSel], true); };
 document.getElementById("btnCSV").onclick=function(){
-  var a=segs(), rows=[["Fecha","Mecanico","Tipo","Nombre","Direccion","Reparacion","Inicio","Fin","Horas_dec","Precio_h","Importe"]];
+  var a=ordenar(segs()), rows=[["Fecha","Mecanico","Tipo","Nombre","Direccion","Reparacion","Inicio","Fin","Horas_dec","Precio_h","Importe"]];
   a.forEach(function(sg){ rows.push([fechaSel,S.mecanico,TIPOS[sg.tipo].l,sg.nombre||"",sg.dir||"",sg.rep||"",sg.ini||"",sg.fin||"",
-    sg.tipo==="gasto"?"":dec(dur(sg)), sg.precio||"", sg.importe||""]); });
+    sg.tipo==="gasto"?"":dec(dur(sg)), coma(sg.precio), coma(sg.importe)]); });
   var txt=rows.map(function(r){ return r.map(function(c){ return '"'+String(c).replace(/"/g,'""')+'"'; }).join(";"); }).join("\r\n");
   window.guardarCSV("parte_"+fechaSel+".csv", txt);
 };

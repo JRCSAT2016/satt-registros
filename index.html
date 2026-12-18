@@ -456,7 +456,11 @@ function pintarLista(){
   box.innerHTML = out;
 
   Array.prototype.forEach.call(box.querySelectorAll("[data-open]"), function(el){
-    el.onclick = function(){ el.parentNode.classList.toggle("open"); };
+    el.onclick = function(){
+      var seg = el.parentNode, abierto = seg.classList.contains("open");
+      seg.classList.toggle("open");
+      if(abierto) render();
+    };
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-fill]"), function(el){
     el.onclick = function(){ rellenarHueco(el.getAttribute("data-fill")); };
@@ -464,7 +468,7 @@ function pintarLista(){
   Array.prototype.forEach.call(box.querySelectorAll("[data-f]"), function(inp){
     var id = inp.closest(".seg").getAttribute("data-seg"), campo = inp.getAttribute("data-f");
     inp.oninput = function(){ var s = byId(id); if(!s) return; s[campo] = inp.value; recalc(s); save(); pintarTotalesSolo(); };
-    inp.onchange = function(){ save(); render(); };
+    inp.onchange = function(){ save(); if(campo==="tipo") render(); else refrescarFila(id); };
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-del]"), function(b){
     b.onclick = function(){ var id=b.getAttribute("data-del"); dia(fechaSel).segs = segs().filter(function(x){return x.id!==id;}); save(); render(); };
@@ -513,6 +517,23 @@ function recalc(s){
   if(s.tipo==="gasto") return;
   var p = parseFloat(String(s.precio).replace(",","."));
   if(!isNaN(p) && p>0 && s.ini && s.fin){ s.importe = ((dur(s)/60)*p).toFixed(2); }
+}
+function refrescarFila(id){
+  var s = byId(id); if(!s) return;
+  var el = document.querySelector('[data-seg="'+id+'"]'); if(!el) return;
+  var T = TIPOS[s.tipo]||TIPOS.visita;
+  el.style.setProperty("--c", T.c);
+  el.classList.toggle("run", !s.fin && s.tipo!=="gasto" && !!s.ini);
+  var tag = el.querySelector(".sgtag"); if(tag) tag.textContent = T.l;
+  var nm = el.querySelector(".sgname");
+  if(nm){ nm.className = "sgname"+(s.nombre?"":" empty");
+    nm.innerHTML = (esc(s.nombre)||"sin describir")+(s.dir? ' · <span style="color:var(--mut);font-weight:400">'+esc(s.dir)+'</span>':""); }
+  var tm = el.querySelector(".sgtime");
+  if(tm && s.tipo!=="gasto") tm.innerHTML = '<b>'+(s.ini||"--:--")+'</b><br>'+(s.fin||"····");
+  var du = el.querySelector(".sgdur"); if(du) du.textContent = s.fin? hm(dur(s)) : "···";
+  var eu = el.querySelector(".sgeur");
+  if(eu) eu.textContent = s.importe? String(s.importe).replace(".",",")+" €" : (s.tipo==="gasto"? "— €":"");
+  pintarTotales();
 }
 function byId(id){ var a=segs(); for(var i=0;i<a.length;i++) if(a[i].id===id) return a[i]; return null; }
 function rellenarHueco(id){

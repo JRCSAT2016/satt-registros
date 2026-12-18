@@ -689,11 +689,19 @@ document.getElementById("btnCSV").onclick = csv;
 document.getElementById("btnPDF").onclick = imprimir;
 document.getElementById("modal").onclick = function(e){ if(e.target.id==="modal") cerrarModal(); };
 
+function editando(){
+  if(document.querySelector(".seg.open")) return true;
+  if(document.querySelector(".modal.on")) return true;
+  var a = document.activeElement;
+  return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName));
+}
 setInterval(function(){
-  document.getElementById("reloj").textContent = ahora();
+  var r = document.getElementById("reloj"); if(r) r.textContent = ahora();
   var ab = abierto(), e = document.getElementById("elapsed");
   if(ab && e){ var mi = m(ahora())-m(ab.ini); if(mi<0) mi+=1440; e.textContent = hm(mi); }
-  if(!!ab !== !!e) render();
+  if(editando()) return;
+  var esHoy = (fechaSel === iso(new Date()));
+  if(esHoy && (!!ab !== !!e)) render();
 }, 15000);
 
 window.addEventListener("beforeunload", save);
@@ -941,7 +949,8 @@ function modalSiri(){
     'Gasto: <code>?a=gasto&amp;n=Comida casa&amp;e=8.5</code><br>'+
     'Hora concreta: añade <code>&amp;h=10:51</code>.<br><br>'+
     '<b>Importante:</b> abre siempre esta página en <b>Safari</b> (el mismo sitio donde la abre Siri). Si la añades a la pantalla de inicio como app, iOS guarda los datos aparte y no verás lo que apunte Siri.</div>'+
-    '<div class="ebtns" style="margin-top:16px"><button id="cerrarModal">Cerrar</button></div>';
+    '<div style="text-align:center;font-size:11px;color:var(--mut2);margin-top:16px">SATT registros · versión 4 · 18-12-26</div>'+
+    '<div class="ebtns" style="margin-top:10px"><button id="cerrarModal">Cerrar</button></div>';
 
   abrirModal(h);
   Array.prototype.forEach.call(document.querySelectorAll("[data-cp]"), function(b){

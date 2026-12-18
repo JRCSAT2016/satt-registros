@@ -467,8 +467,17 @@ function pintarLista(){
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-f]"), function(inp){
     var id = inp.closest(".seg").getAttribute("data-seg"), campo = inp.getAttribute("data-f");
-    inp.oninput = function(){ var s = byId(id); if(!s) return; s[campo] = inp.value; recalc(s); save(); pintarTotalesSolo(); };
-    inp.onchange = function(){ save(); if(campo==="tipo") render(); else refrescarFila(id); };
+    var rueda = (campo === "ini" || campo === "fin" || campo === "tipo");
+    function guardar(){ var s = byId(id); if(!s) return; s[campo] = inp.value; recalc(s); save(); }
+    if(rueda){
+      // iOS cierra la rueda ante cualquier cambio del DOM: aquí solo se guarda el dato
+      inp.oninput  = guardar;
+      inp.onchange = guardar;
+      inp.onblur   = function(){ guardar(); refrescarFila(id); };
+    } else {
+      inp.oninput  = function(){ guardar(); pintarTotalesSolo(); };
+      inp.onchange = function(){ guardar(); refrescarFila(id); };
+    }
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-del]"), function(b){
     b.onclick = function(){ var id=b.getAttribute("data-del"); dia(fechaSel).segs = segs().filter(function(x){return x.id!==id;}); save(); render(); };
@@ -696,10 +705,10 @@ function editando(){
   return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName));
 }
 setInterval(function(){
+  if(editando()) return;
   var r = document.getElementById("reloj"); if(r) r.textContent = ahora();
   var ab = abierto(), e = document.getElementById("elapsed");
   if(ab && e){ var mi = m(ahora())-m(ab.ini); if(mi<0) mi+=1440; e.textContent = hm(mi); }
-  if(editando()) return;
   var esHoy = (fechaSel === iso(new Date()));
   if(esHoy && (!!ab !== !!e)) render();
 }, 15000);
@@ -949,7 +958,7 @@ function modalSiri(){
     'Gasto: <code>?a=gasto&amp;n=Comida casa&amp;e=8.5</code><br>'+
     'Hora concreta: añade <code>&amp;h=10:51</code>.<br><br>'+
     '<b>Importante:</b> abre siempre esta página en <b>Safari</b> (el mismo sitio donde la abre Siri). Si la añades a la pantalla de inicio como app, iOS guarda los datos aparte y no verás lo que apunte Siri.</div>'+
-    '<div style="text-align:center;font-size:11px;color:var(--mut2);margin-top:16px">SATT registros · versión 4 · 18-12-26</div>'+
+    '<div style="text-align:center;font-size:11px;color:var(--mut2);margin-top:16px">SATT registros · versión 5 · 18-12-26</div>'+
     '<div class="ebtns" style="margin-top:10px"><button id="cerrarModal">Cerrar</button></div>';
 
   abrirModal(h);
